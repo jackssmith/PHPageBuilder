@@ -11,31 +11,38 @@ use PHPageBuilder\Exceptions\Cache\InvalidCachePathException;
 use PHPageBuilder\Exceptions\Cache\CacheStorageException;
 
 /**
- * Interface CacheManagerInterface
+ * CacheManagerInterface
  *
- * Advanced cache abstraction layer for handling page caching,
- * metadata management, route invalidation, cache tagging,
- * cache statistics, and storage validation.
+ * Advanced caching abstraction for PHPageBuilder.
+ *
+ * Features:
+ * - Cache storage and retrieval
+ * - TTL and expiration management
+ * - Cache tagging and invalidation
+ * - Route-based invalidation
+ * - Cache locking
+ * - Cache warm-up
+ * - Cache statistics
+ * - Garbage collection
+ * - Batch operations
+ * - Cache versioning
+ * - Storage validation
+ * - Driver abstraction
  */
 interface CacheManagerInterface
 {
     /**
-     * Retrieve a cache entry by relative URL.
-     *
-     * @param string $relativeUrl
-     * @return CacheEntry|null
+     * Retrieve a cache entry.
      */
     public function fetch(string $relativeUrl): ?CacheEntry;
 
     /**
-     * Store content inside the cache layer.
+     * Store content in cache.
      *
-     * @param string $relativeUrl
-     * @param string $content
-     * @param CacheMetadata|null $metadata
-     * @return bool
+     * Implementations should use atomic writes where possible.
      *
      * @throws CacheStorageException
+     * @throws InvalidCachePathException
      */
     public function save(
         string $relativeUrl,
@@ -44,84 +51,66 @@ interface CacheManagerInterface
     ): bool;
 
     /**
-     * Determine if cache exists and is still valid.
-     *
-     * @param string $relativeUrl
-     * @return bool
+     * Check whether a valid cache entry exists.
      */
     public function has(string $relativeUrl): bool;
 
     /**
-     * Remove a cached item.
-     *
-     * @param string $relativeUrl
-     * @return bool
+     * Delete a cache entry.
      */
     public function delete(string $relativeUrl): bool;
 
     /**
-     * Clear all cache files.
+     * Delete multiple cache entries.
      *
-     * @return bool
+     * @param array<string> $relativeUrls
+     * @return int Number of deleted entries.
+     */
+    public function deleteMany(array $relativeUrls): int;
+
+    /**
+     * Clear all cache entries.
      */
     public function flush(): bool;
 
     /**
-     * Get absolute cache storage path.
-     *
-     * @param string $relativeUrl
-     * @return string
+     * Resolve absolute cache storage path.
      */
     public function resolvePath(string $relativeUrl): string;
 
     /**
-     * Get relative cache storage path.
-     *
-     * @param string $relativeUrl
-     * @return string
+     * Resolve relative cache storage path.
      */
     public function resolveRelativePath(string $relativeUrl): string;
 
     /**
-     * Validate whether a cache path is allowed.
-     *
-     * @param string $cachePath
-     * @return bool
+     * Validate a cache path against storage restrictions.
      *
      * @throws InvalidCachePathException
      */
     public function validatePath(string $cachePath): bool;
 
     /**
-     * Invalidate all cache variants for a route.
+     * Invalidate all cache variants associated with a route.
      *
-     * @param string $routePattern
-     * @return int
+     * Supports route patterns and wildcard matching.
      */
     public function invalidateRoute(string $routePattern): int;
 
     /**
-     * Invalidate cache entries using tags.
+     * Invalidate cache entries associated with tags.
      *
      * @param array<string> $tags
-     * @return int
      */
     public function invalidateTags(array $tags): int;
 
     /**
      * Retrieve cache metadata.
-     *
-     * @param string $relativeUrl
-     * @return CacheMetadata|null
      */
     public function getMetadata(string $relativeUrl): ?CacheMetadata;
 
     /**
-     * Update expiration time for a cache entry.
-     *
-     * @param string $relativeUrl
-     * @param DateTimeImmutable $expirationDate
-     * @return bool
+     * Update cache expiration.
      */
     public function touch(
         string $relativeUrl,
@@ -129,68 +118,150 @@ interface CacheManagerInterface
     ): bool;
 
     /**
-     * Get cache statistics.
-     *
-     * @return array<string,mixed>
-     */
-    public function getStatistics(): array;
-
-    /**
-     * Perform garbage collection on expired entries.
-     *
-     * @return int Number of deleted files.
-     */
-    public function garbageCollect(): int;
-
-    /**
-     * Warm up cache for a list of routes.
-     *
-     * @param array<string> $routes
-     * @return void
-     */
-    public function warmUp(array $routes): void;
-
-    /**
-     * Lock cache entry for concurrent write protection.
-     *
-     * @param string $relativeUrl
-     * @return bool
-     */
-    public function lock(string $relativeUrl): bool;
-
-    /**
-     * Unlock cache entry.
-     *
-     * @param string $relativeUrl
-     * @return bool
-     */
-    public function unlock(string $relativeUrl): bool;
-
-    /**
-     * Determine whether a cache item is stale.
-     *
-     * @param string $relativeUrl
-     * @return bool
-     */
-    public function isStale(string $relativeUrl): bool;
-
-    /**
-     * Retrieve cache lifetime in seconds.
-     *
-     * @param string $relativeUrl
-     * @return int|null
+     * Retrieve remaining cache lifetime.
      */
     public function getTtl(string $relativeUrl): ?int;
 
     /**
-     * Get the cache driver name.
+     * Determine whether an entry has expired.
+     */
+    public function isStale(string $relativeUrl): bool;
+
+    /**
+     * Get cache statistics.
      *
-     * Example:
-     *  - file
-     *  - redis
-     *  - memory
+     * Suggested statistics:
+     * - hits
+     * - misses
+     * - writes
+     * - deletes
+     * - entries
+     * - expired_entries
+     * - total_size
+     * - hit_ratio
      *
-     * @return string
+     * @return array<string, mixed>
+     */
+    public function getStatistics(): array;
+
+    /**
+     * Reset cache statistics.
+     */
+    public function resetStatistics(): void;
+
+    /**
+     * Remove expired cache entries.
+     *
+     * @return int Number of deleted entries.
+     */
+    public function garbageCollect(): int;
+
+    /**
+     * Warm up cache for multiple routes.
+     *
+     * Implementations may dispatch jobs asynchronously.
+     *
+     * @param array<string> $routes
+     */
+    public function warmUp(array $routes): void;
+
+    /**
+     * Warm up a single route.
+     */
+    public function warmUpRoute(string $route): bool;
+
+    /**
+     * Acquire a cache lock.
+     *
+     * @param string $relativeUrl
+     */
+    public function lock(string $relativeUrl): bool;
+
+    /**
+     * Release a cache lock.
+     */
+    public function unlock(string $relativeUrl): bool;
+
+    /**
+     * Check whether a cache entry is locked.
+     */
+    public function isLocked(string $relativeUrl): bool;
+
+    /**
+     * Invalidate all entries.
+     *
+     * Alias for flush().
+     */
+    public function clear(): bool;
+
+    /**
+     * Check whether a cache entry is stale.
+     */
+    public function isStaleEntry(string $relativeUrl): bool;
+
+    /**
+     * Retrieve cache driver name.
+     *
+     * Examples:
+     * - file
+     * - redis
+     * - memory
      */
     public function getDriverName(): string;
+
+    /**
+     * Retrieve cache storage directory.
+     */
+    public function getStoragePath(): string;
+
+    /**
+     * Retrieve current cache version.
+     */
+    public function getVersion(): string;
+
+    /**
+     * Update cache version.
+     *
+     * Version changes should invalidate incompatible entries.
+     */
+    public function setVersion(string $version): bool;
+
+    /**
+     * Check whether an entry belongs to the current cache version.
+     */
+    public function isVersionValid(string $relativeUrl): bool;
+
+    /**
+     * Get the number of stored cache entries.
+     */
+    public function count(): int;
+
+    /**
+     * Get the total cache storage size in bytes.
+     */
+    public function getStorageSize(): int;
+
+    /**
+     * Get all cache keys.
+     *
+     * @return array<string>
+     */
+    public function getKeys(): array;
+
+    /**
+     * Check whether the cache storage is accessible.
+     */
+    public function isAvailable(): bool;
+
+    /**
+     * Verify cache storage integrity.
+     *
+     * @return array{
+     *     valid: bool,
+     *     checked: int,
+     *     invalid: int,
+     *     errors: array<string>
+     * }
+     */
+    public function validateStorage(): array;
 }
