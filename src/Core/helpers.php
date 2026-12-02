@@ -276,3 +276,321 @@ if (!function_exists('phpb_registered_assets')) {
         }
     }
 }
+
+/*
+|--------------------------------------------------------------------------
+| URL Helpers
+|--------------------------------------------------------------------------
+*/
+
+if (!function_exists('phpb_url_segment')) {
+    function phpb_url_segment(int $index, string $default = ''): string
+    {
+        $path = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
+        $segments = array_values(array_filter(explode('/', trim($path, '/'))));
+
+        return $segments[$index - 1] ?? $default;
+    }
+}
+
+if (!function_exists('phpb_query')) {
+    function phpb_query(string $key, $default = null)
+    {
+        return $_GET[$key] ?? $default;
+    }
+}
+
+if (!function_exists('phpb_is_url')) {
+    function phpb_is_url(string $url): bool
+    {
+        return filter_var($url, FILTER_VALIDATE_URL) !== false;
+    }
+}
+
+/*
+|--------------------------------------------------------------------------
+| Request Helpers
+|--------------------------------------------------------------------------
+*/
+
+if (!function_exists('phpb_is_post')) {
+    function phpb_is_post(): bool
+    {
+        return ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST';
+    }
+}
+
+if (!function_exists('phpb_is_get')) {
+    function phpb_is_get(): bool
+    {
+        return ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET';
+    }
+}
+
+if (!function_exists('phpb_is_ajax')) {
+    function phpb_is_ajax(): bool
+    {
+        return strtolower($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '') === 'xmlhttprequest';
+    }
+}
+
+if (!function_exists('phpb_request')) {
+    function phpb_request(string $key, $default = null)
+    {
+        return $_REQUEST[$key] ?? $default;
+    }
+}
+
+/*
+|--------------------------------------------------------------------------
+| String Helpers
+|--------------------------------------------------------------------------
+*/
+
+if (!function_exists('phpb_limit')) {
+    function phpb_limit(string $text, int $limit = 100, string $end = '...'): string
+    {
+        if (mb_strlen($text, 'UTF-8') <= $limit) {
+            return $text;
+        }
+
+        return mb_substr($text, 0, max(0, $limit - mb_strlen($end)), 'UTF-8') . $end;
+    }
+}
+
+if (!function_exists('phpb_random_string')) {
+    function phpb_random_string(int $length = 16): string
+    {
+        $characters = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+        $max = strlen($characters) - 1;
+        $result = '';
+
+        for ($i = 0; $i < $length; $i++) {
+            $result .= $characters[random_int(0, $max)];
+        }
+
+        return $result;
+    }
+}
+
+if (!function_exists('phpb_starts_with')) {
+    function phpb_starts_with(string $text, string $search): bool
+    {
+        return str_starts_with($text, $search);
+    }
+}
+
+if (!function_exists('phpb_ends_with')) {
+    function phpb_ends_with(string $text, string $search): bool
+    {
+        return str_ends_with($text, $search);
+    }
+}
+
+/*
+|--------------------------------------------------------------------------
+| Array Helpers
+|--------------------------------------------------------------------------
+*/
+
+if (!function_exists('phpb_array_get')) {
+    function phpb_array_get(array $array, string $key, $default = null)
+    {
+        $segments = explode('.', $key);
+        $value = $array;
+
+        foreach ($segments as $segment) {
+            if (!is_array($value) || !array_key_exists($segment, $value)) {
+                return $default;
+            }
+
+            $value = $value[$segment];
+        }
+
+        return $value;
+    }
+}
+
+if (!function_exists('phpb_array_only')) {
+    function phpb_array_only(array $array, array $keys): array
+    {
+        return array_intersect_key($array, array_flip($keys));
+    }
+}
+
+if (!function_exists('phpb_array_except')) {
+    function phpb_array_except(array $array, array $keys): array
+    {
+        return array_diff_key($array, array_flip($keys));
+    }
+}
+
+/*
+|--------------------------------------------------------------------------
+| Security Helpers
+|--------------------------------------------------------------------------
+*/
+
+if (!function_exists('phpb_csrf_token')) {
+    function phpb_csrf_token(): string
+    {
+        if (session_status() !== PHP_SESSION_ACTIVE) {
+            throw new RuntimeException('Session must be started before generating CSRF tokens.');
+        }
+
+        if (empty($_SESSION['phpb_csrf_token'])) {
+            $_SESSION['phpb_csrf_token'] = bin2hex(random_bytes(32));
+        }
+
+        return $_SESSION['phpb_csrf_token'];
+    }
+}
+
+if (!function_exists('phpb_csrf_field')) {
+    function phpb_csrf_field(): string
+    {
+        return '<input type="hidden" name="_token" value="' .
+            phpb_e(phpb_csrf_token()) . '">';
+    }
+}
+
+if (!function_exists('phpb_verify_csrf')) {
+    function phpb_verify_csrf(?string $token): bool
+    {
+        return is_string($token)
+            && isset($_SESSION['phpb_csrf_token'])
+            && is_string($_SESSION['phpb_csrf_token'])
+            && hash_equals($_SESSION['phpb_csrf_token'], $token);
+    }
+}
+
+/*
+|--------------------------------------------------------------------------
+| Date Helpers
+|--------------------------------------------------------------------------
+*/
+
+if (!function_exists('phpb_date')) {
+    function phpb_date(
+        string $format = 'Y-m-d H:i:s',
+        ?string $date = null
+    ): string {
+        $timestamp = $date ? strtotime($date) : time();
+
+        return date($format, $timestamp ?: time());
+    }
+}
+
+if (!function_exists('phpb_time_ago')) {
+    function phpb_time_ago(?string $datetime): string
+    {
+        if (!$datetime) {
+            return '';
+        }
+
+        $timestamp = strtotime($datetime);
+
+        if ($timestamp === false) {
+            return '';
+        }
+
+        $diff = max(0, time() - $timestamp);
+
+        if ($diff < 60) return 'Just now';
+        if ($diff < 3600) return floor($diff / 60) . ' minutes ago';
+        if ($diff < 86400) return floor($diff / 3600) . ' hours ago';
+        if ($diff < 604800) return floor($diff / 86400) . ' days ago';
+
+        return date('M d, Y', $timestamp);
+    }
+}
+
+/*
+|--------------------------------------------------------------------------
+| JSON Helpers
+|--------------------------------------------------------------------------
+*/
+
+if (!function_exists('phpb_json')) {
+    function phpb_json($data, int $flags = 0): string
+    {
+        return json_encode(
+            $data,
+            $flags | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
+        ) ?: '{}';
+    }
+}
+
+if (!function_exists('phpb_json_response')) {
+    function phpb_json_response(
+        $data,
+        int $status = 200
+    ): void {
+        http_response_code($status);
+
+        header('Content-Type: application/json; charset=UTF-8');
+
+        echo phpb_json($data);
+        exit;
+    }
+}
+
+/*
+|--------------------------------------------------------------------------
+| File Helpers
+|--------------------------------------------------------------------------
+*/
+
+if (!function_exists('phpb_file_size')) {
+    function phpb_file_size(int $bytes, int $precision = 2): string
+    {
+        $units = ['B', 'KB', 'MB', 'GB', 'TB'];
+
+        $bytes = max(0, $bytes);
+        $power = $bytes > 0
+            ? min((int) floor(log($bytes, 1024)), count($units) - 1)
+            : 0;
+
+        return round($bytes / (1024 ** $power), $precision)
+            . ' ' . $units[$power];
+    }
+}
+
+if (!function_exists('phpb_file_exists')) {
+    function phpb_file_exists(string $path): bool
+    {
+        return is_file($path) && file_exists($path);
+    }
+}
+
+/*
+|--------------------------------------------------------------------------
+| Pagination Helpers
+|--------------------------------------------------------------------------
+*/
+
+if (!function_exists('phpb_paginate')) {
+    function phpb_paginate(
+        int $total,
+        int $perPage = 10,
+        int $currentPage = 1
+    ): array {
+        $perPage = max(1, $perPage);
+        $totalPages = (int) ceil(max(0, $total) / $perPage);
+
+        $currentPage = max(
+            1,
+            min($currentPage, max(1, $totalPages))
+        );
+
+        return [
+            'total' => $total,
+            'per_page' => $perPage,
+            'current_page' => $currentPage,
+            'total_pages' => $totalPages,
+            'offset' => ($currentPage - 1) * $perPage,
+            'has_previous' => $currentPage > 1,
+            'has_next' => $currentPage < $totalPages,
+        ];
+    }
+}
