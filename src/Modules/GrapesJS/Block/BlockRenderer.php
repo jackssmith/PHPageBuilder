@@ -9,271 +9,382 @@ use PHPageBuilder\ThemeBlock;
 
 class BlockRenderer
 {
-    /**
-     * @var ThemeContract $theme
-     */
-    protected $theme;
+    protected ThemeContract $theme;
 
-    /**
-     * @var PageContract $page
-     */
-    protected $page;
+    protected PageContract $page;
 
-    /**
-     * @var bool $forPageBuilder
-     */
-    protected $forPageBuilder;
+    protected bool $forPageBuilder;
 
-    /**
-     * BlockRenderer constructor.
-     *
-     * @param ThemeContract $theme
-     * @param PageContract $page
-     * @param bool $forPageBuilder
-     */
-    public function __construct(ThemeContract $theme, PageContract $page, $forPageBuilder = false)
-    {
+    public function __construct(
+        ThemeContract $theme,
+        PageContract $page,
+        bool $forPageBuilder = false
+    ) {
         $this->theme = $theme;
         $this->page = $page;
         $this->forPageBuilder = $forPageBuilder;
     }
 
     /**
-     * Change this BlockRenderer to render not editable blocks.
-     *
-     * @return $this
+     * Render blocks without page builder editing functionality.
      */
-    public function notEditable()
+    public function notEditable(): self
     {
         $this->forPageBuilder = false;
+
         return $this;
     }
 
     /**
-     * Change this BlockRenderer to render editable blocks.
-     *
-     * @return $this
+     * Render editable blocks.
      */
-    public function editable()
+    public function editable(): self
     {
         $this->forPageBuilder = true;
+
         return $this;
     }
 
     /**
-     * Render a theme block with the given slug using the given block data.
-     *
-     * @param string $blockSlug
-     * @param array|null $blockData
-     * @param null $id                          id of the specific block instance
-     * @return string
+     * Render a block using its slug.
      */
-    public function renderWithSlug(string $blockSlug, $blockData = null, $id = null)
-    {
-        $block = ($path = Extensions::getBlock($blockSlug)) 
-                    ? new ThemeBlock($this->theme, $path, true, $blockSlug) 
-                    : new ThemeBlock($this->theme, $blockSlug);
+    public function renderWithSlug(
+        string $blockSlug,
+        ?array $blockData = null,
+        $id = null
+    ): string {
+        $blockPath = Extensions::getBlock($blockSlug);
 
-        return $this->render($block, $blockData, $id);
+        $themeBlock = $blockPath
+            ? new ThemeBlock($this->theme, $blockPath, true, $blockSlug)
+            : new ThemeBlock($this->theme, $blockSlug);
+
+        return $this->render($themeBlock, $blockData, $id);
     }
 
     /**
-     * Render the given theme block with the given stored block data.
-     *
-     * @param ThemeBlock $themeBlock
-     * @param array|null $blockData
-     * @param null $id                          id of the specific block instance
-     * @return string
+     * Render a theme block.
      */
-    public function render(ThemeBlock $themeBlock, $blockData = null, $id = null)
-    {
+    public function render(
+        ThemeBlock $themeBlock,
+        ?array $blockData = null,
+        $id = null
+    ): string {
         $blockData = $blockData ?? [];
 
-        if ($themeBlock->isHtmlBlock()) {
-            $html = $this->renderHtmlBlock($themeBlock, $blockData);
-        } else {
-            $html = $this->renderDynamicBlock($themeBlock, $blockData);
-        }
+        $html = $themeBlock->isHtmlBlock()
+            ? $this->renderHtmlBlock($themeBlock, $blockData)
+            : $this->renderDynamicBlock($themeBlock, $blockData);
 
         $wrapperElement = $themeBlock->getWrapperElement();
+
         if ($this->forPageBuilder) {
-            $id = $id ?? $themeBlock->getSlug();
-            $html = '<phpb-block block-slug="' . phpb_e($themeBlock->getSlug()) . '" block-id="' . phpb_e($id) . '" wrapper="' . $wrapperElement .'" is-html="' . ($themeBlock->isHtmlBlock() ? 'true' : 'false') . '">'
-                . $html . $this->renderBuilderScript($themeBlock)
-                . '</phpb-block>';
-        } elseif (! $themeBlock->isHtmlBlock() && isset($blockData['settings']['attributes']['style-identifier'])) {
-            // add wrapper element around dynamic pagebuilder blocks, which receives the style identifier class if additional styling is added to the block via the pagebuilder
-            $html = '<' . $wrapperElement . ' class="' . phpb_e($blockData['settings']['attributes']['style-identifier']) . '">'
-                . $html . $this->renderScript($themeBlock)
-                . '</' . $wrapperElement . '>';
-        } else {
-            $html .= $this->renderScript($themeBlock);
+            return $this->wrapForPageBuilder(
+                $themeBlock,
+                $html,
+                $id ?? $themeBlock->getSlug(),
+                $wrapperElement
+            );
         }
-        return $html;
-    }
 
-    /**
-     * Render the pagebuilder script of the given block.
-     *
-     * @param ThemeBlock $themeBlock
-     * @return string
-     */
-    public function renderBuilderScript(ThemeBlock $themeBlock)
-    {
-        $builderScriptFilePath = $themeBlock->getBuilderScriptFile();
-        if ($builderScriptFilePath) {
-            if (pathinfo($builderScriptFilePath)['extension'] === 'php') {
-                ob_start();
-                require $builderScriptFilePath;
-                $scriptHtmlString = ob_get_contents();
-                ob_end_clean();
-            } else {
-                $scriptHtmlString = file_get_contents($builderScriptFilePath);
-            }
-            return '<script>' . $this->removeWrappedScriptTags($scriptHtmlString) . '</script>';
+        if (
+            ! $themeBlock->isHtmlBlock()
+            && isset($blockData['settings']['attributes']['style-identifier'])
+        ) {
+            return $this->wrapWithStyleIdentifier(
+                $themeBlock,
+                $html,
+                $blockData['settings']['attributes']['style-identifier'],
+                $wrapperElement
+            );
         }
-        // if no builder script was specified, fallback to using the general script (if provided)
-        return $this->renderScript($themeBlock, true);
+
+        return $html . $this->renderScript($themeBlock);
     }
 
     /**
-     * Render the script of the given block for rendering the block on a publicly accessible web page.
-     *
-     * @param ThemeBlock $themeBlock
-     * @param bool $forPageBuilder
-     * @return string
+     * Wrap a block for the page builder.
      */
-    public function renderScript(ThemeBlock $themeBlock, bool $forPageBuilder = false)
-    {
-        $scriptFilePath = $themeBlock->getScriptFile();
-        if ($scriptFilePath) {
-            if (pathinfo($scriptFilePath)['extension'] === 'php') {
-                ob_start();
-                require $scriptFilePath;
-                $scriptHtmlString = ob_get_contents();
-                ob_end_clean();
-            } else {
-                $scriptHtmlString = file_get_contents($scriptFilePath);
-            }
+    protected function wrapForPageBuilder(
+        ThemeBlock $themeBlock,
+        string $html,
+        $id,
+        string $wrapperElement
+    ): string {
+        $attributes = sprintf(
+            'block-slug="%s" block-id="%s" wrapper="%s" is-html="%s"',
+            phpb_e($themeBlock->getSlug()),
+            phpb_e((string) $id),
+            phpb_e($wrapperElement),
+            $themeBlock->isHtmlBlock() ? 'true' : 'false'
+        );
 
-            $script = $this->removeWrappedScriptTags($scriptHtmlString);
-            if ($forPageBuilder) {
-                return '<script>' . $script . '</script>';
-            }
-            return $this->wrapScriptWithScopeAndContextData($script);
+        return sprintf(
+            '<phpb-block %s>%s%s</phpb-block>',
+            $attributes,
+            $html,
+            $this->renderBuilderScript($themeBlock)
+        );
+    }
+
+    /**
+     * Wrap a dynamic block with its style identifier.
+     */
+    protected function wrapWithStyleIdentifier(
+        ThemeBlock $themeBlock,
+        string $html,
+        string $styleIdentifier,
+        string $wrapperElement
+    ): string {
+        return sprintf(
+            '<%1$s class="%2$s">%3$s%4$s</%1$s>',
+            $wrapperElement,
+            phpb_e($styleIdentifier),
+            $html,
+            $this->renderScript($themeBlock)
+        );
+    }
+
+    /**
+     * Render the page builder script.
+     */
+    public function renderBuilderScript(ThemeBlock $themeBlock): string
+    {
+        $scriptFile = $themeBlock->getBuilderScriptFile();
+
+        if (! $scriptFile) {
+            return $this->renderScript($themeBlock, true);
         }
-        return '';
+
+        $script = $this->loadScriptFile($scriptFile);
+
+        return '<script>' . $this->removeWrappedScriptTags($script) . '</script>';
     }
 
     /**
-     * Remove script tags wrapped around to given JavaScript string, if they are present.
-     * This is necessary if the script is coming from a .html or .php file.
-     *
-     * @param $scriptHtmlString
-     * @return string
+     * Render the frontend script.
      */
-    protected function removeWrappedScriptTags($scriptHtmlString)
-    {
-        return str_replace('<script>', '', str_replace('</script>', '', $scriptHtmlString));
+    public function renderScript(
+        ThemeBlock $themeBlock,
+        bool $forPageBuilder = false
+    ): string {
+        $scriptFile = $themeBlock->getScriptFile();
+
+        if (! $scriptFile) {
+            return '';
+        }
+
+        $script = $this->removeWrappedScriptTags(
+            $this->loadScriptFile($scriptFile)
+        );
+
+        if ($forPageBuilder) {
+            return '<script>' . $script . '</script>';
+        }
+
+        return $this->wrapScriptWithScopeAndContextData($script);
     }
 
     /**
-     * Wrap the given javascript with a script tag that has a unique id,
-     * add a scope around the script and add context data giving the script access to the exact block instance in the DOM.
-     *
-     * @param $script
-     * @return string
+     * Load a PHP or JavaScript script file.
      */
-    protected function wrapScriptWithScopeAndContextData($script)
+    protected function loadScriptFile(string $filePath): string
     {
-        $scriptId = 'script' . rand(0, 10000000000);
-        $html = '<script type="text/javascript" class="' . $scriptId . '">';
-        $html .= 'document.getElementsByClassName("' . $scriptId . '")[0].addEventListener("run-script", function() {';
-        $html .= 'let inPageBuilder = false;';
-        $html .= 'let block = document.getElementsByClassName("' . $scriptId . '")[0].previousSibling;';
-        $html .= 'let blockSelector = "." + block.className;';
-        $html .= $script;
-        $html .= '});';
-        return $html . '</script>';
+        if (strtolower(pathinfo($filePath, PATHINFO_EXTENSION)) !== 'php') {
+            $content = file_get_contents($filePath);
+
+            return $content === false ? '' : $content;
+        }
+
+        return $this->captureOutput(function () use ($filePath) {
+            require $filePath;
+        });
     }
 
     /**
-     * Render the given html theme block with the given stored block data.
-     *
-     * @param ThemeBlock $themeBlock
-     * @param $blockData
-     * @return string
+     * Remove script tags surrounding JavaScript.
      */
-    protected function renderHtmlBlock(ThemeBlock $themeBlock, $blockData)
+    protected function removeWrappedScriptTags(string $script): string
     {
+        return preg_replace(
+            '~</?script(?:\s[^>]*)?>~i',
+            '',
+            $script
+        ) ?? $script;
+    }
+
+    /**
+     * Wrap frontend JavaScript with block context.
+     */
+    protected function wrapScriptWithScopeAndContextData(
+        string $script
+    ): string {
+        $scriptId = 'phpb-script-' . bin2hex(random_bytes(16));
+
+        return sprintf(
+            '<script type="text/javascript" class="%1$s">
+                (function() {
+                    const scriptElement = document.currentScript;
+                    if (!scriptElement) return;
+
+                    scriptElement.addEventListener("run-script", function() {
+                        const inPageBuilder = false;
+                        const block = scriptElement.previousElementSibling;
+                        if (!block) return;
+
+                        const blockSelector = "." + block.className;
+
+                        %2$s
+                    });
+                })();
+            </script>',
+            $scriptId,
+            $script
+        );
+    }
+
+    /**
+     * Render an HTML theme block.
+     */
+    protected function renderHtmlBlock(
+        ThemeBlock $themeBlock,
+        array $blockData
+    ): string {
         if ($themeBlock->getControllerFile()) {
             require_once $themeBlock->getControllerFile();
-            $controllerClass = $themeBlock->getControllerClass();
-            $controller = new $controllerClass;
 
-            $model = new BaseModel($themeBlock, $blockData, $this->page, $this->forPageBuilder);
-            $controller->init($model, $this->page, $this->forPageBuilder);
+            $controllerClass = $themeBlock->getControllerClass();
+            $controller = new $controllerClass();
+
+            $model = new BaseModel(
+                $themeBlock,
+                $blockData,
+                $this->page,
+                $this->forPageBuilder
+            );
+
+            $controller->init(
+                $model,
+                $this->page,
+                $this->forPageBuilder
+            );
+
             $controller->handleRequest();
         }
-        return $blockData['html'] ?? file_get_contents($themeBlock->getViewFile());
+
+        if (isset($blockData['html'])) {
+            return $blockData['html'];
+        }
+
+        return $this->loadViewFile($themeBlock->getViewFile());
     }
 
     /**
-     * Render the given dynamic theme block with the given stored block data.
-     *
-     * @param ThemeBlock $themeBlock
-     * @param $blockData
-     * @return string
+     * Render a dynamic theme block.
      */
-    protected function renderDynamicBlock(ThemeBlock $themeBlock, $blockData)
-    {
-        $blockData = $blockData ?? [];
-        $controller = new BaseController;
-        $model = new BaseModel($themeBlock, $blockData, $this->page, $this->forPageBuilder);
+    protected function renderDynamicBlock(
+        ThemeBlock $themeBlock,
+        array $blockData
+    ): string {
+        $model = new BaseModel(
+            $themeBlock,
+            $blockData,
+            $this->page,
+            $this->forPageBuilder
+        );
 
         if ($themeBlock->getModelFile()) {
             require_once $themeBlock->getModelFile();
+
             $modelClass = $themeBlock->getModelClass();
-            $model = new $modelClass($themeBlock, $blockData, $this->page, $this->forPageBuilder);
+
+            $model = new $modelClass(
+                $themeBlock,
+                $blockData,
+                $this->page,
+                $this->forPageBuilder
+            );
+
             if ($model->doNotRender()) {
                 return '';
             }
         }
 
+        $controller = new BaseController();
+
         if ($themeBlock->getControllerFile()) {
             require_once $themeBlock->getControllerFile();
+
             $controllerClass = $themeBlock->getControllerClass();
-            $controller = new $controllerClass;
+            $controller = new $controllerClass();
         }
-        $controller->init($model, $this->page, $this->forPageBuilder);
+
+        $controller->init(
+            $model,
+            $this->page,
+            $this->forPageBuilder
+        );
+
         $controller->handleRequest();
 
-        // init additional variables that should be accessible in the view
+        // Variables exposed to the block view.
         $renderer = $this;
         $page = $this->page;
         $block = $model;
+
         $hasSkeleton = $model->hasSkeleton();
         $hasDynamicSkeleton = $model->hasDynamicSkeleton();
 
-        // unset variables that should be inaccessible inside the view
         unset($controller, $model, $blockData);
 
-        ob_start();
-        require $themeBlock->getViewFile();
-        $html = ob_get_contents();
-        ob_end_clean();
+        $html = $this->loadViewFile($themeBlock->getViewFile());
 
-        if ($hasSkeleton) {
-            $className = 'skeleton-' . $themeBlock->getSlug() . ' skeleton-data';
-            if (phpb_is_skeleton_data_request()) {
-                return "<span class='{$className}'>{$html}</span>";
-            } elseif ($hasDynamicSkeleton) {
-                return "<span class='{$className}'>{$html}</span>";
-            } else {
-                return "<span class='{$className}'></span>";
-            }
+        if (! $hasSkeleton) {
+            return $html;
         }
 
-        return $html;
+        $className = 'skeleton-' . $themeBlock->getSlug() . ' skeleton-data';
+
+        if (
+            phpb_is_skeleton_data_request()
+            || $hasDynamicSkeleton
+        ) {
+            return sprintf(
+                '<span class="%s">%s</span>',
+                phpb_e($className),
+                $html
+            );
+        }
+
+        return sprintf(
+            '<span class="%s"></span>',
+            phpb_e($className)
+        );
+    }
+
+    /**
+     * Load a PHP view file and capture its output.
+     */
+    protected function loadViewFile(string $filePath): string
+    {
+        return $this->captureOutput(function () use ($filePath) {
+            require $filePath;
+        });
+    }
+
+    /**
+     * Capture PHP output safely.
+     */
+    protected function captureOutput(callable $callback): string
+    {
+        ob_start();
+
+        try {
+            $callback();
+
+            return ob_get_contents() ?: '';
+        } finally {
+            ob_end_clean();
+        }
     }
 }
